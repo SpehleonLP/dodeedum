@@ -1,5 +1,7 @@
 #ifndef DODEEDUM_MESHEDGES_H
 #define DODEEDUM_MESHEDGES_H
+#include "Errors/errorcontext.h"
+#include <expected/include/tl/expected.hpp>
 #include <filesystem>
 #include <glm/vec2.hpp>
 #include <unordered_map>
@@ -55,7 +57,7 @@ public:
 	bool   point_in_polygon(glm::vec2 const&, uint32_t) const { return false; }
 	size_t get_polygon_count() const { return edges.size(); }	
 	
-	void export_debug_OBJ(std::filesystem::path const&) const;
+	tl::expected<void, ErrorContext> export_debug_OBJ(std::filesystem::path const&) const;
 	
 	std::vector<glm::vec2> points;
 	std::vector<Edge>		edges;

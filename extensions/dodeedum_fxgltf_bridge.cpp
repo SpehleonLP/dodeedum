@@ -1,220 +1,274 @@
 #include "dodeedum_fxgltf_bridge.h"
 #include "fx/gltf.h"
+#include "Support/load_record.h"
+#include <cassert>
+#include <span>
+#include <string>
 #include <vector>
 
-namespace DoDeeDum
+namespace
 {
-// Helper structure to hold glTF vertex attribute data for rintintin processing
-struct GLTFAttributeData {
-using ComponentType = fx::gltf::Accessor::ComponentType;
-using Type = fx::gltf::Accessor::Type;
-    const fx::gltf::Document* document;
-    const fx::gltf::Accessor* accessor;
-    const fx::gltf::BufferView* bufferView;
-    const std::byte* data;
-    
-    ComponentType componentType{};
-    Type type{};
-    uint32_t count{};
-    
-    
-    GLTFAttributeData(const fx::gltf::Document* doc, int32_t accessorIdx) 
-        : document(doc), accessor(nullptr), bufferView(nullptr), data(nullptr) {
-        if (accessorIdx >= 0 && accessorIdx < static_cast<int32_t>(doc->accessors.size())) {
-            accessor = &doc->accessors[accessorIdx];
-            componentType = accessor->componentType;
-            type = accessor->type;
-            count = accessor->count;
-            
-            GetTypeSizeInBytes();
-            
-            if (accessor->bufferView >= 0 && accessor->bufferView < static_cast<int32_t>(doc->bufferViews.size())) {
-                bufferView = &doc->bufferViews[accessor->bufferView];
-                if (bufferView->buffer >= 0 && bufferView->buffer < static_cast<int32_t>(doc->buffers.size())) {
-                    const auto& buffer = doc->buffers[bufferView->buffer];
-                    data = buffer.data.data() + bufferView->byteOffset + accessor->byteOffset;
-                }
-            }
-        }
-    }
-    
-    bool isValid() const {
-        return accessor && bufferView && data;
-    }
-    
+using Accessor = fx::gltf::Accessor;
+using Path = std::vector<std::string>;
 
-	static int32_t GetComponentSizeInBytes(ComponentType componentType)
-	{
-		static auto constexpr SignedInt = ComponentType(int(ComponentType::UnsignedInt)-1);
-		
-		switch(componentType)
-		{
-		default:							throw std::invalid_argument("componentType");
-		case ComponentType::Byte:			return 1;
-		case ComponentType::UnsignedByte:	return 1;
-		case ComponentType::Short:			return 2;
-		case ComponentType::UnsignedShort:	return 2;
-		case SignedInt: 	                return 4;
-		case ComponentType::UnsignedInt:	return 4;
-		case ComponentType::Float:			return 4;
-		}
-	}
-	static int32_t GetNoComponentsInType(Type type)
-	{
-		switch(type)
-		{
-		default:			throw std::invalid_argument("type");
-		case Type::Scalar:	return 1;
-		case Type::Vec2:	return 2;
-		case Type::Vec3:	return 3;
-		case Type::Vec4:	return 4;
-		case Type::Mat2:	return 4;
-		case Type::Mat3:	return 9;
-		case Type::Mat4:	return 16;
-		}
-	}
-	static int32_t GetTypeSizeInBytes(Type type, ComponentType componentType)  { return GetNoComponentsInType(type) * GetComponentSizeInBytes(componentType); }
-
-	inline int32_t GetComponentSizeInBytes() const { return GetComponentSizeInBytes(componentType); }
-	inline int32_t GetNoComponentsInType() const { return GetNoComponentsInType(type); }
-	inline int32_t GetTypeSizeInBytes() const { return GetTypeSizeInBytes(type, componentType); }
-	inline uint32_t byteLength() const { return GetTypeSizeInBytes(type, componentType) * count; }
+// An accessor resolved to its bytes: `data` is the first element, `available` the bytes from there to the
+// end of its buffer view.
+struct AccessorBytes
+{
+	Accessor const* accessor;
+	fx::gltf::BufferView const* view;
+	uint8_t const* data;
+	uint64_t available;
 };
 
-}
-
-static DoDeeDum::MeshAttrib MeshAttrib_Factory(fx::gltf::Document const& doc, uint32_t accessor)
+bool Fail(load_record& record, Path const& path, std::string&& what)
 {
-	DoDeeDum::GLTFAttributeData gltfData(&doc, accessor);
-    if (!gltfData.isValid()) {
-        throw std::runtime_error("Invalid glTF attribute data");
-    }
-    
-	DoDeeDum::MeshAttrib attrib = {};
-    attrib.src = const_cast<void*>(static_cast<const void*>(gltfData.data));
-    attrib.byteLength = gltfData.bufferView->byteLength;
-    attrib.type = DoDeeDum::AttribType(gltfData.accessor->componentType);
-    attrib.size = gltfData.GetNoComponentsInType();
-    attrib.normalized = gltfData.accessor->normalized ? 1 : 0;
-    attrib.stride = static_cast<unsigned short>(gltfData.bufferView->byteStride);
-    if (attrib.stride == 0) {
-        // If stride is 0, it means tightly packed
-        attrib.stride = static_cast<unsigned short>(
-            gltfData.GetComponentSizeInBytes() * attrib.size
-        );
-    }
-    attrib.offset = 0; // Already accounted for in the data pointer
-    
-    return attrib;
+	return Refuse(record.validation, std::span<const std::string>(path), std::move(what));
 }
 
-// Convert glTF primitive mode to rintintin geometry type
-static DoDeeDum::GeomType gltfToUtilityGeometry(fx::gltf::Primitive::Mode mode) {
-    switch (mode) {
-        case fx::gltf::Primitive::Mode::Triangles: return DoDeeDum::GeomType::TRIANGLES;
-        case fx::gltf::Primitive::Mode::TriangleStrip: return DoDeeDum::GeomType::TRIANGLE_STRIP;
-        case fx::gltf::Primitive::Mode::TriangleFan: return DoDeeDum::GeomType::TRIANGLE_FAN;
-        default: throw std::runtime_error("Unsupported primitive mode for rintintin");
-    }
-}
-
-static DoDeeDum::Primitive Primitive_Factory(const fx::gltf::Document& document, fx::gltf::Primitive const& primitive)
+bool Resolve(fx::gltf::Document const& doc, uint32_t accessorIdx, AccessorBytes& out, load_record& record, Path const& path)
 {
-    // Get required vertex attributes
-    auto positionIter = primitive.attributes.find("POSITION");
-    auto jointsIter = primitive.attributes.find("JOINTS_0");
-    auto weightsIter = primitive.attributes.find("WEIGHTS_0");
-    
-    if (positionIter == primitive.attributes.end() ||
-        jointsIter == primitive.attributes.end() ||
-        weightsIter == primitive.attributes.end()) {
-        throw std::runtime_error("Required vertex attributes (POSITION, JOINTS_0, WEIGHTS_0) not found");
-    }
-    
-    auto position = MeshAttrib_Factory(document, positionIter->second);
-    
-    DoDeeDum::Primitive p = {};
-    
-     // Set up rintintin mesh structure
-    p.position = ([position](uint32_t i) { return position.readf(i); });
-    
-    int counter = 0;
-    while(jointsIter != primitive.attributes.end() 
-		&& weightsIter != primitive.attributes.end() )
-    {
-		auto joints = MeshAttrib_Factory(document, jointsIter->second);
-		auto weights = MeshAttrib_Factory(document, weightsIter->second);
-    
+	if(accessorIdx >= doc.accessors.size())
+	{
+		return Fail(record, path, "accessor " + std::to_string(accessorIdx) + " does not exist");
+	}
+	Accessor const& accessor = doc.accessors[accessorIdx];
+	if(accessor.bufferView < 0 || uint32_t(accessor.bufferView) >= doc.bufferViews.size())
+	{
+		return Fail(record, path, "accessor has no buffer view (sparse and zero-filled accessors are not read)");
+	}
+	auto const& view = doc.bufferViews[accessor.bufferView];
+	if(view.buffer < 0 || uint32_t(view.buffer) >= doc.buffers.size())
+	{
+		return Fail(record, path, "buffer view names a buffer that does not exist");
+	}
+	auto const& buffer = doc.buffers[view.buffer];
+	if(uint64_t(view.byteOffset) + view.byteLength > buffer.data.size())
+	{
+		return Fail(record, path, "buffer view extends past the end of its buffer");
+	}
+	if(accessor.byteOffset > view.byteLength)
+	{
+		return Fail(record, path, "accessor offset is past the end of its buffer view");
+	}
+	if(accessor.GetComponentSizeInBytes() == 0 || accessor.GetNoComponentsInType() == 0)
+	{
+		return Fail(record, path, "accessor has no component type or no element type");
+	}
+
+	out.accessor = &accessor;
+	out.view = &view;
+	out.data = reinterpret_cast<uint8_t const*>(buffer.data.data()) + view.byteOffset + accessor.byteOffset;
+	out.available = uint64_t(view.byteLength) - accessor.byteOffset;
+	return true;
+}
+
+// A vertex attribute with at least `minCount` elements, every one of which MeshAttrib may read.
+bool Attribute(fx::gltf::Document const& doc, uint32_t accessorIdx, uint64_t minCount, DoDeeDum::MeshAttrib& out, load_record& record, Path const& path)
+{
+	AccessorBytes bytes{};
+	if(!Resolve(doc, accessorIdx, bytes, record, path))
+	{
+		return false;
+	}
+	Accessor const& accessor = *bytes.accessor;
+	uint32_t const components = accessor.GetNoComponentsInType();
+	if(accessor.type == Accessor::Type::Mat2 || accessor.type == Accessor::Type::Mat3 || accessor.type == Accessor::Type::Mat4 || components > 4)
+	{
+		return Fail(record, path, "vertex attribute is a matrix");
+	}
+	if(accessor.count < minCount)
+	{
+		return Fail(record, path, "attribute has " + std::to_string(accessor.count) + " elements but the primitive has " + std::to_string(minCount) + " vertices");
+	}
+
+	uint64_t const elementBytes = uint64_t(accessor.GetComponentSizeInBytes()) * components;
+	uint64_t const stride = bytes.view->byteStride ? bytes.view->byteStride : elementBytes;
+	if(stride > UINT16_MAX)
+	{
+		return Fail(record, path, "buffer view stride " + std::to_string(stride) + " does not fit 16 bits");
+	}
+	if(accessor.count > 0 && (uint64_t(accessor.count) - 1) * stride + elementBytes > bytes.available)
+	{
+		return Fail(record, path, "attribute elements extend past the end of the buffer view");
+	}
+
+	out = {};
+	out.src = const_cast<uint8_t*>(bytes.data);
+	out.byteLength = bytes.available;
+	out.type = DoDeeDum::AttribType(accessor.componentType);
+	out.size = components;
+	out.normalized = accessor.normalized;
+	out.stride = uint16_t(stride);
+	out.offset = 0; // Already accounted for in the data pointer
+	return true;
+}
+
+// The three triangle modes; GetMesh skips every other mode before it gets here.
+DoDeeDum::GeomType gltfToUtilityGeometry(fx::gltf::Primitive::Mode mode)
+{
+	switch(mode)
+	{
+	case fx::gltf::Primitive::Mode::TriangleStrip: return DoDeeDum::GeomType::TRIANGLE_STRIP;
+	case fx::gltf::Primitive::Mode::TriangleFan: return DoDeeDum::GeomType::TRIANGLE_FAN;
+	default:
+		assert(mode == fx::gltf::Primitive::Mode::Triangles && "GetMesh passes only the three triangle modes");
+		return DoDeeDum::GeomType::TRIANGLES;
+	}
+}
+
+bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive const& primitive, DoDeeDum::Primitive& p, load_record& record, Path const& primitivePath)
+{
+	Path path = primitivePath;
+	auto positionIter = primitive.attributes.find("POSITION");
+	auto jointsIter = primitive.attributes.find("JOINTS_0");
+	auto weightsIter = primitive.attributes.find("WEIGHTS_0");
+
+	if(positionIter == primitive.attributes.end() ||
+		jointsIter == primitive.attributes.end() ||
+		weightsIter == primitive.attributes.end())
+	{
+		return Fail(record, path, "required vertex attributes (POSITION, JOINTS_0, WEIGHTS_0) not found");
+	}
+
+	path.push_back("attributes");
+	path.push_back("POSITION");
+	DoDeeDum::MeshAttrib position;
+	if(!Attribute(document, positionIter->second, 0, position, record, path))
+	{
+		return false;
+	}
+	uint64_t const noVerts = document.accessors[positionIter->second].count;
+
+	p = {};
+	p.position = ([position](uint32_t i) { return position.readf(i); });
+
+	int counter = 0;
+	while(jointsIter != primitive.attributes.end() && weightsIter != primitive.attributes.end())
+	{
+		DoDeeDum::MeshAttrib joints, weights;
+		path.back() = "JOINTS_" + std::to_string(counter);
+		if(!Attribute(document, jointsIter->second, noVerts, joints, record, path))
+		{
+			return false;
+		}
+		path.back() = "WEIGHTS_" + std::to_string(counter);
+		if(!Attribute(document, weightsIter->second, noVerts, weights, record, path))
+		{
+			return false;
+		}
+
 		p.skin.push_back({
 			.joints=([joints](uint32_t i) { return joints.readi(i); }),
 			.weights=([weights](uint32_t i) { return weights.readf(i); })
 		});
-		
+
 		++counter;
 		jointsIter = primitive.attributes.find("JOINTS_" + std::to_string(counter));
 		weightsIter = primitive.attributes.find("WEIGHTS_" + std::to_string(counter));
-    }
-    
-    
-	p.indices.no_verts = document.accessors[positionIter->second].count;
-    p.indices.geometry_type = gltfToUtilityGeometry(primitive.mode);
-    
-    // Handle indices
-    if (primitive.indices >= 0) {
-        auto indexData =  DoDeeDum::GLTFAttributeData(&document, primitive.indices);
-        if (indexData.isValid()) {
-            p.indices.index_array_buffer = indexData.data;
-            p.indices.index_type = DoDeeDum::AttribType(indexData.accessor->componentType);
-            p.indices.no_indices = indexData.accessor->count;
-        }
-    } else {
-        p.indices.index_array_buffer = nullptr;
-        p.indices.index_type = DoDeeDum::AttribType(0);
-        p.indices.no_indices = 0;
-    }
-    
-    if(uint32_t(primitive.material) < document.materials.size())
-    {
+	}
+	path.resize(path.size() - 2);
+
+	p.indices.no_verts = noVerts;
+	p.indices.geometry_type = gltfToUtilityGeometry(primitive.mode);
+
+	if(primitive.indices >= 0)
+	{
+		path.push_back("indices");
+		AccessorBytes bytes{};
+		if(!Resolve(document, uint32_t(primitive.indices), bytes, record, path))
+		{
+			return false;
+		}
+		Accessor const& accessor = *bytes.accessor;
+		auto const type = accessor.componentType;
+		if(accessor.type != Accessor::Type::Scalar ||
+			(type != Accessor::ComponentType::UnsignedByte && type != Accessor::ComponentType::UnsignedShort && type != Accessor::ComponentType::UnsignedInt))
+		{
+			return Fail(record, path, "index accessor is not an unsigned scalar");
+		}
+		if(uint64_t(accessor.count) * accessor.GetComponentSizeInBytes() > bytes.available)
+		{
+			return Fail(record, path, "indices extend past the end of the buffer view");
+		}
+
+		p.indices.index_array_buffer = bytes.data;
+		p.indices.index_type = DoDeeDum::AttribType(type);
+		p.indices.no_indices = accessor.count;
+
+		// Every index is a vertex that the attributes above hold; get_tri and for_each_index rely on this.
+		for(uint32_t i = 0; i < accessor.count; ++i)
+		{
+			if(p.indices.read_index(i) >= noVerts)
+			{
+				return Fail(record, path, "index " + std::to_string(i) + " names a vertex past the " + std::to_string(noVerts) + " the primitive has");
+			}
+		}
+	}
+
+	if(uint32_t(primitive.material) < document.materials.size())
+	{
 		auto & mat = document.materials[primitive.material];
 		p.isDoubleSided = mat.doubleSided;
 		p.hasAlpha = mat.alphaMode != fx::gltf::Material::AlphaMode::Opaque;
-    }
-    
-    return p;
-}
-
-std::vector<DoDeeDum::Mesh> DoDeeDum::GetMeshes(fx::gltf::Document const& doc)
-{
-	std::vector<DoDeeDum::Mesh> r(doc.meshes.size());
-	
-	for(auto i = 0u; i < r.size(); ++i)
-	{
-		r[i] = GetMesh(doc, i);
 	}
-	
-	return r;
+
+	return true;
 }
 
-DoDeeDum::Mesh DoDeeDum::GetMesh(fx::gltf::Document const& doc, int32_t i)
-{
-	Mesh mesh;
-	
-	mesh.reserve(doc.meshes[i].primitives.size());
+}
 
-	for(auto & primitive : doc.meshes[i].primitives)
+std::optional<DoDeeDum::Mesh> DoDeeDum::GetMesh(fx::gltf::Document const& doc, int32_t i, load_record& record)
+{
+	Path path{"meshes", IndexSegment(i)};
+	if(i < 0 || uint32_t(i) >= doc.meshes.size())
 	{
+		Refuse(record.validation, std::span<const std::string>(path), "mesh does not exist");
+		return std::nullopt;
+	}
+
+	Mesh mesh;
+	mesh.reserve(doc.meshes[i].primitives.size());
+	path.push_back("primitives");
+	path.push_back({});
+
+	for(auto k = 0u; k < doc.meshes[i].primitives.size(); ++k)
+	{
+		auto const& primitive = doc.meshes[i].primitives[k];
 		switch(primitive.mode)
 		{
 		default:
 			break;
-			
+
 		case fx::gltf::Primitive::Mode::Triangles:
 		case fx::gltf::Primitive::Mode::TriangleStrip:
 		case fx::gltf::Primitive::Mode::TriangleFan:
-			mesh.push_back(Primitive_Factory(doc, primitive));
+			path.back() = IndexSegment(k);
+			if(!Primitive_Factory(doc, primitive, mesh.emplace_back(), record, path))
+			{
+				return std::nullopt;
+			}
 			break;
 		}
 	}
-	
+
 	return mesh;
+}
+
+std::optional<std::vector<DoDeeDum::Mesh>> DoDeeDum::GetMeshes(fx::gltf::Document const& doc, load_record& record)
+{
+	std::vector<DoDeeDum::Mesh> r;
+	r.reserve(doc.meshes.size());
+
+	for(auto i = 0u; i < doc.meshes.size(); ++i)
+	{
+		auto mesh = GetMesh(doc, i, record);
+		if(!mesh)
+		{
+			return std::nullopt;
+		}
+		r.push_back(std::move(*mesh));
+	}
+
+	return r;
 }

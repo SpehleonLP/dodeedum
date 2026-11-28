@@ -3,7 +3,12 @@
 #include "dodeedum_meshedges.h"
 #include "dodeedum_project2d.h"
 #include "dodeedum_quadtree.h"
+#include <cerrno>
+#include <loguru.hpp>
+#include <cstring>
 #include <fstream>
+#include "Errors/errorcontext.h"
+#include <expected/include/tl/expected.hpp>
 #include <algorithm>
 #include <atomic>
 
@@ -21,7 +26,7 @@
 static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops, bool get_second_moment);
 static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::vector<glm::uvec3> && triangulation, bool get_second_moment);
 
-static void __unused Export_Obj(std::filesystem::path const& p, std::span<glm::vec2> points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops);
+static tl::expected<void, ErrorContext> __unused Export_Obj(std::filesystem::path const& p, std::span<glm::vec2> points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops);
 
 /// Get edge first vertex
 inline auto edge_get_v1(const std::pair<uint32_t, uint32_t>& e) { return std::min(e.first, e.second); }
@@ -65,7 +70,10 @@ DoDeeDum::Silhouette DoDeeDum::GetSilhouette(Input const& in, const char * path,
 		char buffer[64];
 		if(snprintf(buffer, sizeof(buffer), "%s-perimiter-%d.obj", name, out.id_no) > 0)
 		{
-			::Export_Obj(std::filesystem::path(path) / buffer, edges.points, perimiter.indices, perimiter.loops);			
+			if(auto dumped = ::Export_Obj(std::filesystem::path(path) / buffer, edges.points, perimiter.indices, perimiter.loops); !dumped)
+			{
+				LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
+			}
 		}
 	}	
 	
@@ -180,13 +188,12 @@ static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std:
 }
     
 
-void DoDeeDum::Export_Obj(std::filesystem::path const& path, std::span<const glm::vec2> points, std::span<const glm::uvec3> tris)
+tl::expected<void, ErrorContext> DoDeeDum::Export_Obj(std::filesystem::path const& path, std::span<const glm::vec2> points, std::span<const glm::uvec3> tris)
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		throw std::system_error(errno, std::generic_category(), 
-		                        "Failed to open file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot open '", path.string(), "' for writing: ", std::strerror(errno)));
 	}
 	
 	// Write vertices
@@ -206,9 +213,10 @@ void DoDeeDum::Export_Obj(std::filesystem::path const& path, std::span<const glm
 	
 	if (file.fail())
 	{
-		throw std::system_error(errno, std::generic_category(),
-		                        "Failed to write to file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot write '", path.string(), "': ", std::strerror(errno)));
 	}
+
+	return {};
 }
 
 
@@ -272,13 +280,12 @@ DoDeeDum::Silhouette::Measurement DoDeeDum::Silhouette::MeasureWidth(glm::vec2 c
 }
 
 
-static void __unused Export_Obj(std::filesystem::path const& path, std::span<glm::vec2> points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops)
+static tl::expected<void, ErrorContext> __unused Export_Obj(std::filesystem::path const& path, std::span<glm::vec2> points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops)
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		throw std::system_error(errno, std::generic_category(), 
-		                        "Failed to open file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot open '", path.string(), "' for writing: ", std::strerror(errno)));
 	}
 	
 	// Write vertices
@@ -302,8 +309,9 @@ static void __unused Export_Obj(std::filesystem::path const& path, std::span<glm
 	
 	if (file.fail())
 	{
-		throw std::system_error(errno, std::generic_category(),
-		                        "Failed to write to file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot write '", path.string(), "': ", std::strerror(errno)));
 	}
+
+	return {};
 }
 

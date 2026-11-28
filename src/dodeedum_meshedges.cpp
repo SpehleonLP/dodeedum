@@ -4,6 +4,9 @@
 #include "dodeedum_vertex_remapping.hpp"
 #include <algorithm>
 #include <cfloat>
+#include <cerrno>
+#include <loguru.hpp>
+#include <cstring>
 #include <glm/ext/scalar_constants.hpp>
 #include "../include/dodeedum.h"
 #include <unordered_map>
@@ -109,7 +112,10 @@ DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, DebugOut const& out) :
 	}
 	
 	if(out.empty() == false)
-		export_debug_OBJ(out.file("pruned"));
+		if(auto dumped = export_debug_OBJ(out.file("pruned")); !dumped)
+		{
+			LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
+		}
 }
 
 namespace DoDeeDum
@@ -234,7 +240,10 @@ DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges
 	sort();
 	
 	if(out.empty() == false)
-		export_debug_OBJ(out.file("edges"));
+		if(auto dumped = export_debug_OBJ(out.file("edges")); !dumped)
+		{
+			LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
+		}
 }
 	
 DoDeeDum::AABB2D DoDeeDum::MeshEdges::get_polygon_bounds(uint32_t a) const
@@ -617,13 +626,12 @@ struct DoDeeDum::MeshEdges::Perimiter DoDeeDum::MeshEdges::GetPerimiter()
 
 #include <fstream>
 
-void DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
+tl::expected<void, ErrorContext> DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		throw std::system_error(errno, std::generic_category(), 
-		                        "Failed to open file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot open '", path.string(), "' for writing: ", std::strerror(errno)));
 	}
 	
 	// Write vertices
@@ -643,7 +651,8 @@ void DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) co
 	
 	if (file.fail())
 	{
-		throw std::system_error(errno, std::generic_category(),
-		                        "Failed to write to file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot write '", path.string(), "': ", std::strerror(errno)));
 	}
+
+	return {};
 }

@@ -6,6 +6,9 @@
 #include <cstring>
 #include <fstream>
 #include <cfloat>
+#include <cerrno>
+#include <loguru.hpp>
+#include <cstring>
 
 
 std::filesystem::path DoDeeDum::DebugOut::file(const char * tag) const 
@@ -146,7 +149,10 @@ DoDeeDum::ProjectedMesh::ProjectedMesh(ProjectedMesh const& it, DebugOut const& 
 	sort();
 	
 	if(out.empty() == false)
-		export_debug_OBJ(out.file("projection-cutoff"));
+		if(auto dumped = export_debug_OBJ(out.file("projection-cutoff")); !dumped)
+		{
+			LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
+		}
 }
 	
 DoDeeDum::ProjectedMesh::ProjectedMesh(Mesh const& mesh, 
@@ -219,7 +225,10 @@ DoDeeDum::ProjectedMesh::ProjectedMesh(Mesh const& mesh,
 	sort();
 	
 	if(out.empty() == false)
-		export_debug_OBJ(out.file("projection"));
+		if(auto dumped = export_debug_OBJ(out.file("projection")); !dumped)
+		{
+			LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
+		}
 }
 
 
@@ -537,13 +546,12 @@ bool DoDeeDum::ProjectedMesh::serialize(std::string const& filepath) const
 	return file.good();
 }
 
-void DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path) const
+tl::expected<void, ErrorContext> DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path) const
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		throw std::system_error(errno, std::generic_category(), 
-		                        "Failed to open file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot open '", path.string(), "' for writing: ", std::strerror(errno)));
 	}
 	
 	// Write vertices
@@ -563,9 +571,10 @@ void DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path
 	
 	if (file.fail())
 	{
-		throw std::system_error(errno, std::generic_category(),
-		                        "Failed to write to file: " + path.string());
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot write '", path.string(), "': ", std::strerror(errno)));
 	}
+
+	return {};
 }
 
 DoDeeDum::ProjectedMesh DoDeeDum::ProjectedMesh::deserialize(std::filesystem::path const& filepath)

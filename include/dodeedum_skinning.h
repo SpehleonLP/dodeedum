@@ -23,9 +23,6 @@ struct DualQuat
 	// Construct from rotation quaternion and translation vector
 	static DualQuat from_rotation_translation(glm::quat const& rotation, glm::vec3 const& translation);
 	
-	// Construct from a 4x4 matrix (extracts rotation and translation only)
-	explicit DualQuat(glm::mat4 const& mat);
-	
 	// Convert back to a 4x4 matrix
 	explicit operator glm::mat4() const;
 	
@@ -86,7 +83,8 @@ std::vector<glm::mat4> compute_bone_matrices(
 );
 
 // Decompose matrices into dual quaternions and scales
-// Used for dual quaternion + scale skinning
+// Used for dual quaternion + scale skinning. A matrix glm cannot decompose (a zero homogeneous element or a
+// singular basis) gets the identity dual quaternion, like the other degenerate cases here.
 void decompose_bone_matrices(
 	std::span<const glm::mat4> bone_matrices,
 	std::vector<DualQuat>& out_dualquats,

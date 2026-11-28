@@ -1,5 +1,7 @@
 #ifndef DODEEDUM_PROJECT2D_H
 #define DODEEDUM_PROJECT2D_H
+#include "Errors/errorcontext.h"
+#include <expected/include/tl/expected.hpp>
 #include <filesystem>
 #include <functional>
 #include <glm/vec3.hpp>
@@ -82,7 +84,7 @@ struct ProjectedMesh
 	
 	// Serialization functions
 	bool serialize(std::string const& filepath) const;
-	void export_debug_OBJ(std::filesystem::path const&) const;
+	tl::expected<void, ErrorContext> export_debug_OBJ(std::filesystem::path const&) const;
 	
 	static ProjectedMesh deserialize(std::filesystem::path const&);
 
