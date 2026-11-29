@@ -82,7 +82,7 @@ struct ProjectedMesh
 	
 	// Serialization functions
 	bool serialize(std::string const& filepath) const;
-	void export_debug_OBJ(std::filesystem::path const&) const;
+	bool export_debug_OBJ(std::filesystem::path const&) const;
 	
 	static ProjectedMesh deserialize(std::filesystem::path const&);
 

@@ -3,9 +3,12 @@
 #include "dodeedum_mesh.h"
 #include "../include/dodeedum.h"
 #include "dodeedum_quadtree.h"
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <cfloat>
+#include <cerrno>
+#include <cstring>
 
 
 std::filesystem::path DoDeeDum::DebugOut::file(const char * tag) const 
@@ -537,13 +540,13 @@ bool DoDeeDum::ProjectedMesh::serialize(std::string const& filepath) const
 	return file.good();
 }
 
-void DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path) const
+bool DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path) const
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		throw std::system_error(errno, std::generic_category(), 
-		                        "Failed to open file: " + path.string());
+		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
+		return false;
 	}
 	
 	// Write vertices
@@ -563,9 +566,11 @@ void DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path
 	
 	if (file.fail())
 	{
-		throw std::system_error(errno, std::generic_category(),
-		                        "Failed to write to file: " + path.string());
+		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
+		return false;
 	}
+
+	return true;
 }
 
 DoDeeDum::ProjectedMesh DoDeeDum::ProjectedMesh::deserialize(std::filesystem::path const& filepath)

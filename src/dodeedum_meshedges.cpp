@@ -4,6 +4,9 @@
 #include "dodeedum_vertex_remapping.hpp"
 #include <algorithm>
 #include <cfloat>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <glm/ext/scalar_constants.hpp>
 #include "../include/dodeedum.h"
 #include <unordered_map>
@@ -617,13 +620,13 @@ struct DoDeeDum::MeshEdges::Perimiter DoDeeDum::MeshEdges::GetPerimiter()
 
 #include <fstream>
 
-void DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
+bool DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		throw std::system_error(errno, std::generic_category(), 
-		                        "Failed to open file: " + path.string());
+		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
+		return false;
 	}
 	
 	// Write vertices
@@ -643,7 +646,9 @@ void DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) co
 	
 	if (file.fail())
 	{
-		throw std::system_error(errno, std::generic_category(),
-		                        "Failed to write to file: " + path.string());
+		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
+		return false;
 	}
+
+	return true;
 }

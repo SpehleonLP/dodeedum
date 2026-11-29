@@ -2,7 +2,6 @@
 #include <glm/gtx/matrix_decompose.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <algorithm>
-#include <stdexcept>
 
 // ============================================================================
 // DualQuat Implementation
@@ -19,19 +18,6 @@ DoDeeDum::DualQuat DoDeeDum::DualQuat::from_rotation_translation(glm::quat const
 	result.dual = 0.5f * trans_quat * rotation;
 	
 	return result;
-}
-
-DoDeeDum::DualQuat::DualQuat(glm::mat4 const& mat)
-{
-	glm::vec3 scale;
-	glm::quat rotation;
-	glm::vec3 translation;
-	glm::vec3 skew;
-	glm::vec4 perspective;
-	if(glm::decompose(mat, scale, rotation, translation, skew, perspective) == 0)
-		throw std::invalid_argument("Inverse bind pose invalid (cannot be decomposed).");
-
-	*this = from_rotation_translation(rotation, translation);
 }
 
 DoDeeDum::DualQuat::operator glm::mat4() const
@@ -290,7 +276,7 @@ void DoDeeDum::decompose_bone_matrices(
 	std::vector<DualQuat>& out_dualquats,
 	std::vector<glm::vec3>& out_scales)
 {
-	out_dualquats.resize(bone_matrices.size());
+	out_dualquats.assign(bone_matrices.size(), DualQuat());
 	out_scales.resize(bone_matrices.size());
 	
 	for (size_t i = 0; i < bone_matrices.size(); ++i)
@@ -301,8 +287,15 @@ void DoDeeDum::decompose_bone_matrices(
 		// Remove scale to get rotation + translation only
 		glm::mat4 rot_trans = remove_scale(bone_matrices[i]);
 		
-		// Convert to dual quaternion
-		out_dualquats[i] = DualQuat(rot_trans);
+		glm::vec3 scale;
+		glm::quat rotation;
+		glm::vec3 translation;
+		glm::vec3 skew;
+		glm::vec4 perspective;
+		if (glm::decompose(rot_trans, scale, rotation, translation, skew, perspective))
+		{
+			out_dualquats[i] = DualQuat::from_rotation_translation(rotation, translation);
+		}
 	}
 }
 

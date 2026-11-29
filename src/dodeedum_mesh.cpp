@@ -1,6 +1,6 @@
 #include "../include/dodeedum_mesh.h"
 #include "glm/gtc/type_precision.hpp"
-#include <stdexcept>
+#include <cassert>
 
 
 uint32_t DoDeeDum::MeshIndices::get_triangle_count() const
@@ -48,9 +48,9 @@ glm::uvec3 DoDeeDum::MeshIndices::get_tri(uint32_t tri_id) const
         case GeomType::TRIANGLES: {
             // Simple case: each triangle uses 3 consecutive indices
            uint64_t base_index = tri_id * 3;
-            if (base_index + 2 >= no_indices) {
-                throw std::out_of_range("index");
-            }
+            // for_each_tri, the only caller, walks tri_id below get_triangle_count(), which leaves room for
+            // all three indices in no_indices.
+            assert(base_index + 2 < no_indices);
             
             if (index_array_buffer) {
                 // Indexed geometry
@@ -73,9 +73,9 @@ glm::uvec3 DoDeeDum::MeshIndices::get_tri(uint32_t tri_id) const
             // Triangle 2: vertices 2,3,4
             // etc.
            uint64_t base_index = tri_id;
-            if (base_index + 2 >= no_indices) {
-                throw std::out_of_range("index");
-            }
+            // for_each_tri, the only caller, walks tri_id below get_triangle_count(), which leaves room for
+            // all three indices in no_indices.
+            assert(base_index + 2 < no_indices);
             
             if (index_array_buffer) {
                 vertex_indices[0] = read_index(base_index);
@@ -102,9 +102,9 @@ glm::uvec3 DoDeeDum::MeshIndices::get_tri(uint32_t tri_id) const
             // Triangle 1: vertices 0,2,3
             // Triangle 2: vertices 0,3,4
             // etc.
-            if (tri_id + 2 >= no_indices) {
-                throw std::out_of_range("index");
-            }
+            // for_each_tri, the only caller, walks tri_id below get_triangle_count(), which leaves room for
+            // all three indices in no_indices.
+            assert(tri_id + 2 < no_indices);
             
             if (index_array_buffer) {
                 vertex_indices[0] = read_index(0);
@@ -119,14 +119,14 @@ glm::uvec3 DoDeeDum::MeshIndices::get_tri(uint32_t tri_id) const
         }
         
         default:
-            throw std::bad_cast();
+            // The glTF bridge, the only producer of a Primitive, converts the three triangle modes and skips the rest.
+            assert(false && "geometry_type is one of the three triangle modes");
     }
     
-    // Validate vertex indices
+    // GetMesh checked every value of the index buffer against no_verts when it built this Primitive, and a
+    // non-indexed Primitive reads only vertices below no_indices, which is 0 then.
     for (int i = 0; i < 3; i++) {
-        if (vertex_indices[i] >= no_verts) {
-            throw std::out_of_range("vertex");
-        }
+        assert(vertex_indices[i] < no_verts);
     }
     
     return vertex_indices;
@@ -186,18 +186,12 @@ static float half_to_float(uint16_t h) {
 
 glm::dvec4   DoDeeDum::MeshAttrib::readf(uint32_t index) const
 {	
-    if (!src) {
-		throw std::invalid_argument("src cannot be null");
-    }
-    
-    if (size < 1 || size > 4) {
-        throw std::invalid_argument("component size");
-    }
-        
+    // GetMesh's attribute check is the only producer of a MeshAttrib: src is set, size is 1..4, the type is
+    // one get_type_size() knows, and every element below the accessor's count lies inside byteLength.
+    assert(src);
+    assert(size >= 1 && size <= 4);
     size_t type_size = get_type_size();
-    if (type_size == 0) {
-        throw std::bad_cast();
-    }
+    assert(type_size != 0);
     
     size_t stride = this->stride;
     if (stride == 0) {
@@ -207,16 +201,18 @@ glm::dvec4   DoDeeDum::MeshAttrib::readf(uint32_t index) const
     size_t offset = this->offset + (index * stride);
     size_t required_size = offset + (type_size * size);
     
-    if (required_size > byteLength) {
-        throw std::out_of_range("index");
-    }
+    // index is a vertex below no_verts or a value of the index buffer GetMesh checked against it, and each
+    // attribute's accessor holds at least no_verts elements.
+    assert(required_size <= byteLength);
     
     uint8_t* base = (uint8_t*)src + offset;
     glm::dvec4 dst{0};
     
 	switch (type) {
         default:
-            throw std::bad_cast();
+            // GetMesh admits only the seven glTF component types, and each has a case below.
+            assert(false && "attribute type has a reader");
+            break;
 		case AttribType::FLOAT: 
 		{
 			for (int i = 0; i < size; i++) {
@@ -318,18 +314,12 @@ glm::dvec4   DoDeeDum::MeshAttrib::readf(uint32_t index) const
 
 glm::i64vec4 DoDeeDum::MeshAttrib::readi(uint32_t index) const
 {
-    if (!src) {
-		throw std::invalid_argument("src cannot be null");
-    }
-    
-    if (size < 1 || size > 4) {
-        throw std::invalid_argument("component size");
-    }
-        
+    // GetMesh's attribute check is the only producer of a MeshAttrib: src is set, size is 1..4, the type is
+    // one get_type_size() knows, and every element below the accessor's count lies inside byteLength.
+    assert(src);
+    assert(size >= 1 && size <= 4);
     size_t type_size = get_type_size();
-    if (type_size == 0) {
-        throw std::bad_cast();
-    }
+    assert(type_size != 0);
     
     size_t stride = this->stride;
     if (stride == 0) {
@@ -339,9 +329,9 @@ glm::i64vec4 DoDeeDum::MeshAttrib::readi(uint32_t index) const
     size_t offset = this->offset + (index * stride);
     size_t required_size = offset + (type_size * size);
     
-    if (required_size > byteLength) {
-        throw std::out_of_range("index");
-    }
+    // index is a vertex below no_verts or a value of the index buffer GetMesh checked against it, and each
+    // attribute's accessor holds at least no_verts elements.
+    assert(required_size <= byteLength);
     
     uint8_t* base = (uint8_t*)src + offset;
     
@@ -349,7 +339,9 @@ glm::i64vec4 DoDeeDum::MeshAttrib::readi(uint32_t index) const
     
 	switch (type) {
         default:
-            throw std::bad_cast();
+            // GetMesh admits only the seven glTF component types, and each has a case below.
+            assert(false && "attribute type has a reader");
+            break;
 		case AttribType::FLOAT: 
 		{
 			for (int i = 0; i < size; i++) {

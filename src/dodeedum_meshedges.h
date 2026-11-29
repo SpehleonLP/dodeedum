@@ -55,7 +55,7 @@ public:
 	bool   point_in_polygon(glm::vec2 const&, uint32_t) const { return false; }
 	size_t get_polygon_count() const { return edges.size(); }	
 	
-	void export_debug_OBJ(std::filesystem::path const&) const;
+	bool export_debug_OBJ(std::filesystem::path const&) const;
 	
 	std::vector<glm::vec2> points;
 	std::vector<Edge>		edges;
