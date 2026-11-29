@@ -11,7 +11,7 @@ using Type = fx::gltf::Accessor::Type;
     const fx::gltf::Document* document;
     const fx::gltf::Accessor* accessor;
     const fx::gltf::BufferView* bufferView;
-    const std::byte* data;
+    const uint8_t* data;
     
     ComponentType componentType{};
     Type type{};
