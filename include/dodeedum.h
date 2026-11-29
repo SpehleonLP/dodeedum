@@ -1,7 +1,5 @@
 #ifndef DODEEDUM_H
 #define DODEEDUM_H
-#include "Errors/errorcontext.h"
-#include <expected/include/tl/expected.hpp>
 #include <filesystem>
 #include <functional>
 #include <glm/vec3.hpp>
@@ -79,8 +77,8 @@ struct Input
 Silhouette GetSilhouette(Input const& in, const char * path = nullptr, const char * name = nullptr);
 
 // export delauny triangulation for debugging. The dumps GetSilhouette and the projection stages write when given
-// a directory are best-effort diagnostics: a refused write is reported once there with LOG_F(WARNING).
-tl::expected<void, ErrorContext> Export_Obj(std::filesystem::path const& path, std::span<const glm::vec2> points, std::span<const glm::uvec3> tris);
+// a directory are best-effort diagnostics: a refused write prints one line to stderr and returns false.
+bool Export_Obj(std::filesystem::path const& path, std::span<const glm::vec2> points, std::span<const glm::uvec3> tris);
 
 // utility functions exposed cause they may be useful.
 bool point_in_triangle(glm::dvec2 const& p, glm::dvec2 const& v0, glm::dvec2 const& v1, glm::dvec2 const& v2);

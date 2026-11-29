@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cerrno>
-#include <loguru.hpp>
+#include <cstdio>
 #include <cstring>
 #include <glm/ext/scalar_constants.hpp>
 #include "../include/dodeedum.h"
@@ -112,10 +112,7 @@ DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, DebugOut const& out) :
 	}
 	
 	if(out.empty() == false)
-		if(auto dumped = export_debug_OBJ(out.file("pruned")); !dumped)
-		{
-			LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
-		}
+		export_debug_OBJ(out.file("pruned"));
 }
 
 namespace DoDeeDum
@@ -240,10 +237,7 @@ DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges
 	sort();
 	
 	if(out.empty() == false)
-		if(auto dumped = export_debug_OBJ(out.file("edges")); !dumped)
-		{
-			LOG_F(WARNING, "debug dump failed: %s", dumped.error().format().c_str());
-		}
+		export_debug_OBJ(out.file("edges"));
 }
 	
 DoDeeDum::AABB2D DoDeeDum::MeshEdges::get_polygon_bounds(uint32_t a) const
@@ -626,12 +620,13 @@ struct DoDeeDum::MeshEdges::Perimiter DoDeeDum::MeshEdges::GetPerimiter()
 
 #include <fstream>
 
-tl::expected<void, ErrorContext> DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
+bool DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
 {
 	std::ofstream file(path);
 	if (!file.is_open())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot open '", path.string(), "' for writing: ", std::strerror(errno)));
+		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
+		return false;
 	}
 	
 	// Write vertices
@@ -651,8 +646,9 @@ tl::expected<void, ErrorContext> DoDeeDum::MeshEdges::export_debug_OBJ(std::file
 	
 	if (file.fail())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "cannot write '", path.string(), "': ", std::strerror(errno)));
+		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
+		return false;
 	}
 
-	return {};
+	return true;
 }

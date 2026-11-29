@@ -1,6 +1,5 @@
 #include "dodeedum_fxgltf_bridge.h"
 #include "fx/gltf.h"
-#include "Support/load_record.h"
 #include <cassert>
 #include <span>
 #include <string>
@@ -21,39 +20,45 @@ struct AccessorBytes
 	uint64_t available;
 };
 
-bool Fail(load_record& record, Path const& path, std::string&& what)
+std::string IndexSegment(size_t index)
 {
-	return Refuse(record.validation, std::span<const std::string>(path), std::move(what));
+	return "[" + std::to_string(index) + "]";
 }
 
-bool Resolve(fx::gltf::Document const& doc, uint32_t accessorIdx, AccessorBytes& out, load_record& record, Path const& path)
+bool Fail(DoDeeDum::MeshDefects& defects, Path const& path, std::string&& what)
+{
+	defects.push_back({path, std::move(what)});
+	return false;
+}
+
+bool Resolve(fx::gltf::Document const& doc, uint32_t accessorIdx, AccessorBytes& out, DoDeeDum::MeshDefects& defects, Path const& path)
 {
 	if(accessorIdx >= doc.accessors.size())
 	{
-		return Fail(record, path, "accessor " + std::to_string(accessorIdx) + " does not exist");
+		return Fail(defects, path, "accessor " + std::to_string(accessorIdx) + " does not exist");
 	}
 	Accessor const& accessor = doc.accessors[accessorIdx];
 	if(accessor.bufferView < 0 || uint32_t(accessor.bufferView) >= doc.bufferViews.size())
 	{
-		return Fail(record, path, "accessor has no buffer view (sparse and zero-filled accessors are not read)");
+		return Fail(defects, path, "accessor has no buffer view (sparse and zero-filled accessors are not read)");
 	}
 	auto const& view = doc.bufferViews[accessor.bufferView];
 	if(view.buffer < 0 || uint32_t(view.buffer) >= doc.buffers.size())
 	{
-		return Fail(record, path, "buffer view names a buffer that does not exist");
+		return Fail(defects, path, "buffer view names a buffer that does not exist");
 	}
 	auto const& buffer = doc.buffers[view.buffer];
 	if(uint64_t(view.byteOffset) + view.byteLength > buffer.data.size())
 	{
-		return Fail(record, path, "buffer view extends past the end of its buffer");
+		return Fail(defects, path, "buffer view extends past the end of its buffer");
 	}
 	if(accessor.byteOffset > view.byteLength)
 	{
-		return Fail(record, path, "accessor offset is past the end of its buffer view");
+		return Fail(defects, path, "accessor offset is past the end of its buffer view");
 	}
 	if(accessor.GetComponentSizeInBytes() == 0 || accessor.GetNoComponentsInType() == 0)
 	{
-		return Fail(record, path, "accessor has no component type or no element type");
+		return Fail(defects, path, "accessor has no component type or no element type");
 	}
 
 	out.accessor = &accessor;
@@ -64,10 +69,10 @@ bool Resolve(fx::gltf::Document const& doc, uint32_t accessorIdx, AccessorBytes&
 }
 
 // A vertex attribute with at least `minCount` elements, every one of which MeshAttrib may read.
-bool Attribute(fx::gltf::Document const& doc, uint32_t accessorIdx, uint64_t minCount, DoDeeDum::MeshAttrib& out, load_record& record, Path const& path)
+bool Attribute(fx::gltf::Document const& doc, uint32_t accessorIdx, uint64_t minCount, DoDeeDum::MeshAttrib& out, DoDeeDum::MeshDefects& defects, Path const& path)
 {
 	AccessorBytes bytes{};
-	if(!Resolve(doc, accessorIdx, bytes, record, path))
+	if(!Resolve(doc, accessorIdx, bytes, defects, path))
 	{
 		return false;
 	}
@@ -75,22 +80,22 @@ bool Attribute(fx::gltf::Document const& doc, uint32_t accessorIdx, uint64_t min
 	uint32_t const components = accessor.GetNoComponentsInType();
 	if(accessor.type == Accessor::Type::Mat2 || accessor.type == Accessor::Type::Mat3 || accessor.type == Accessor::Type::Mat4 || components > 4)
 	{
-		return Fail(record, path, "vertex attribute is a matrix");
+		return Fail(defects, path, "vertex attribute is a matrix");
 	}
 	if(accessor.count < minCount)
 	{
-		return Fail(record, path, "attribute has " + std::to_string(accessor.count) + " elements but the primitive has " + std::to_string(minCount) + " vertices");
+		return Fail(defects, path, "attribute has " + std::to_string(accessor.count) + " elements but the primitive has " + std::to_string(minCount) + " vertices");
 	}
 
 	uint64_t const elementBytes = uint64_t(accessor.GetComponentSizeInBytes()) * components;
 	uint64_t const stride = bytes.view->byteStride ? bytes.view->byteStride : elementBytes;
 	if(stride > UINT16_MAX)
 	{
-		return Fail(record, path, "buffer view stride " + std::to_string(stride) + " does not fit 16 bits");
+		return Fail(defects, path, "buffer view stride " + std::to_string(stride) + " does not fit 16 bits");
 	}
 	if(accessor.count > 0 && (uint64_t(accessor.count) - 1) * stride + elementBytes > bytes.available)
 	{
-		return Fail(record, path, "attribute elements extend past the end of the buffer view");
+		return Fail(defects, path, "attribute elements extend past the end of the buffer view");
 	}
 
 	out = {};
@@ -117,7 +122,7 @@ DoDeeDum::GeomType gltfToUtilityGeometry(fx::gltf::Primitive::Mode mode)
 	}
 }
 
-bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive const& primitive, DoDeeDum::Primitive& p, load_record& record, Path const& primitivePath)
+bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive const& primitive, DoDeeDum::Primitive& p, DoDeeDum::MeshDefects& defects, Path const& primitivePath)
 {
 	Path path = primitivePath;
 	auto positionIter = primitive.attributes.find("POSITION");
@@ -128,14 +133,15 @@ bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive c
 		jointsIter == primitive.attributes.end() ||
 		weightsIter == primitive.attributes.end())
 	{
-		return Fail(record, path, "required vertex attributes (POSITION, JOINTS_0, WEIGHTS_0) not found");
+		return Fail(defects, path, "required vertex attributes (POSITION, JOINTS_0, WEIGHTS_0) not found");
 	}
 
 	path.push_back("attributes");
 	path.push_back("POSITION");
 	DoDeeDum::MeshAttrib position;
-	if(!Attribute(document, positionIter->second, 0, position, record, path))
+	if(!Attribute(document, positionIter->second, 0, position, defects, path))
 	{
+		// Nothing below can be sized without the vertex count.
 		return false;
 	}
 	uint64_t const noVerts = document.accessors[positionIter->second].count;
@@ -143,19 +149,22 @@ bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive c
 	p = {};
 	p.position = ([position](uint32_t i) { return position.readf(i); });
 
+	bool ok = true;
 	int counter = 0;
 	while(jointsIter != primitive.attributes.end() && weightsIter != primitive.attributes.end())
 	{
 		DoDeeDum::MeshAttrib joints, weights;
 		path.back() = "JOINTS_" + std::to_string(counter);
-		if(!Attribute(document, jointsIter->second, noVerts, joints, record, path))
-		{
-			return false;
-		}
+		bool const jointsOk = Attribute(document, jointsIter->second, noVerts, joints, defects, path);
 		path.back() = "WEIGHTS_" + std::to_string(counter);
-		if(!Attribute(document, weightsIter->second, noVerts, weights, record, path))
+		bool const weightsOk = Attribute(document, weightsIter->second, noVerts, weights, defects, path);
+		if(!jointsOk || !weightsOk)
 		{
-			return false;
+			ok = false;
+			++counter;
+			jointsIter = primitive.attributes.find("JOINTS_" + std::to_string(counter));
+			weightsIter = primitive.attributes.find("WEIGHTS_" + std::to_string(counter));
+			continue;
 		}
 
 		p.skin.push_back({
@@ -176,7 +185,7 @@ bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive c
 	{
 		path.push_back("indices");
 		AccessorBytes bytes{};
-		if(!Resolve(document, uint32_t(primitive.indices), bytes, record, path))
+		if(!Resolve(document, uint32_t(primitive.indices), bytes, defects, path))
 		{
 			return false;
 		}
@@ -185,11 +194,11 @@ bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive c
 		if(accessor.type != Accessor::Type::Scalar ||
 			(type != Accessor::ComponentType::UnsignedByte && type != Accessor::ComponentType::UnsignedShort && type != Accessor::ComponentType::UnsignedInt))
 		{
-			return Fail(record, path, "index accessor is not an unsigned scalar");
+			return Fail(defects, path, "index accessor is not an unsigned scalar");
 		}
 		if(uint64_t(accessor.count) * accessor.GetComponentSizeInBytes() > bytes.available)
 		{
-			return Fail(record, path, "indices extend past the end of the buffer view");
+			return Fail(defects, path, "indices extend past the end of the buffer view");
 		}
 
 		p.indices.index_array_buffer = bytes.data;
@@ -201,7 +210,8 @@ bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive c
 		{
 			if(p.indices.read_index(i) >= noVerts)
 			{
-				return Fail(record, path, "index " + std::to_string(i) + " names a vertex past the " + std::to_string(noVerts) + " the primitive has");
+				// One entry stands for the primitive's indices; the first bad one is named.
+				return Fail(defects, path, "index " + std::to_string(i) + " names a vertex past the " + std::to_string(noVerts) + " the primitive has");
 			}
 		}
 	}
@@ -213,17 +223,17 @@ bool Primitive_Factory(fx::gltf::Document const& document, fx::gltf::Primitive c
 		p.hasAlpha = mat.alphaMode != fx::gltf::Material::AlphaMode::Opaque;
 	}
 
-	return true;
+	return ok;
 }
 
 }
 
-std::optional<DoDeeDum::Mesh> DoDeeDum::GetMesh(fx::gltf::Document const& doc, int32_t i, load_record& record)
+std::optional<DoDeeDum::Mesh> DoDeeDum::GetMesh(fx::gltf::Document const& doc, int32_t i, DoDeeDum::MeshDefects& defects)
 {
-	Path path{"meshes", IndexSegment(i)};
+	Path path{"meshes", IndexSegment(size_t(i))};
 	if(i < 0 || uint32_t(i) >= doc.meshes.size())
 	{
-		Refuse(record.validation, std::span<const std::string>(path), "mesh does not exist");
+		Fail(defects, path, "mesh does not exist");
 		return std::nullopt;
 	}
 
@@ -231,6 +241,7 @@ std::optional<DoDeeDum::Mesh> DoDeeDum::GetMesh(fx::gltf::Document const& doc, i
 	mesh.reserve(doc.meshes[i].primitives.size());
 	path.push_back("primitives");
 	path.push_back({});
+	bool ok = true;
 
 	for(auto k = 0u; k < doc.meshes[i].primitives.size(); ++k)
 	{
@@ -244,25 +255,26 @@ std::optional<DoDeeDum::Mesh> DoDeeDum::GetMesh(fx::gltf::Document const& doc, i
 		case fx::gltf::Primitive::Mode::TriangleStrip:
 		case fx::gltf::Primitive::Mode::TriangleFan:
 			path.back() = IndexSegment(k);
-			if(!Primitive_Factory(doc, primitive, mesh.emplace_back(), record, path))
-			{
-				return std::nullopt;
-			}
+			ok &= Primitive_Factory(doc, primitive, mesh.emplace_back(), defects, path);
 			break;
 		}
 	}
 
+	if(!ok)
+	{
+		return std::nullopt;
+	}
 	return mesh;
 }
 
-std::optional<std::vector<DoDeeDum::Mesh>> DoDeeDum::GetMeshes(fx::gltf::Document const& doc, load_record& record)
+std::optional<std::vector<DoDeeDum::Mesh>> DoDeeDum::GetMeshes(fx::gltf::Document const& doc, DoDeeDum::MeshDefects& defects)
 {
 	std::vector<DoDeeDum::Mesh> r;
 	r.reserve(doc.meshes.size());
 
 	for(auto i = 0u; i < doc.meshes.size(); ++i)
 	{
-		auto mesh = GetMesh(doc, i, record);
+		auto mesh = GetMesh(doc, i, defects);
 		if(!mesh)
 		{
 			return std::nullopt;
