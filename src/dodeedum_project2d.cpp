@@ -5,26 +5,14 @@
 #include "dodeedum_quadtree.h"
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <cfloat>
-#include <cerrno>
 #include <cstring>
 
 
-std::filesystem::path DoDeeDum::DebugOut::file(const char * tag) const 
-{ 
-	char buffer[64];
-	if(snprintf(buffer, sizeof(buffer), "%s-%s-%d.obj", name, tag, id_no) > 0)
-	{
-		return std::filesystem::path(directory) / buffer;			
-	}
-	
-	return std::filesystem::path{};
-}
 	
 DoDeeDum::ProjectedMesh::~ProjectedMesh() = default;
 
-DoDeeDum::ProjectedMesh::ProjectedMesh(ProjectedMesh const& it, DebugOut const& out, float cutoff)
+DoDeeDum::ProjectedMesh::ProjectedMesh(ProjectedMesh const& it, float cutoff)
 {	
 	min = glm::vec2(FLT_MAX);
 	max = glm::vec2(-FLT_MAX);
@@ -148,14 +136,12 @@ DoDeeDum::ProjectedMesh::ProjectedMesh(ProjectedMesh const& it, DebugOut const& 
 	
 	sort();
 	
-	if(out.empty() == false)
-		export_debug_OBJ(out.file("projection-cutoff"));
 }
 	
 DoDeeDum::ProjectedMesh::ProjectedMesh(Mesh const& mesh, 
 	glm::mat4 const& projection, 
 	std::function<glm::mat4(Primitive const&, int index)> const& GetSkinningTransform,
-	DebugOut const& out, std::span<const uint32_t> joints)
+	std::span<const uint32_t> joints)
 {
 	min = glm::vec2(FLT_MAX);
 	max = glm::vec2(-FLT_MAX);
@@ -221,8 +207,6 @@ DoDeeDum::ProjectedMesh::ProjectedMesh(Mesh const& mesh,
 	translated_by = center_projection();;
 	sort();
 	
-	if(out.empty() == false)
-		export_debug_OBJ(out.file("projection"));
 }
 
 
@@ -511,99 +495,6 @@ float DoDeeDum::GetAverageWeight(vec3 w) {
     }
     
     return weightedSum / totalArea;
-}
-
-bool DoDeeDum::ProjectedMesh::serialize(std::string const& filepath) const
-{
-	std::ofstream file(filepath, std::ios::binary);
-	if (!file.is_open())
-		return false;
-
-	// Write header
-	char header[8] = "PMESH01"; // Version 01
-	file.write(header, 8);
-
-	// Write min/max bounds
-	file.write(reinterpret_cast<char const*>(&min), sizeof(glm::vec2));
-	file.write(reinterpret_cast<char const*>(&max), sizeof(glm::vec2));
-
-	// Write point count and points
-	uint64_t point_count = points.size();
-	file.write(reinterpret_cast<char const*>(&point_count), sizeof(uint64_t));
-	file.write(reinterpret_cast<char const*>(points.data()), point_count * sizeof(glm::vec3));
-
-	// Write triangle count and triangles
-	uint64_t tri_count = tris.size();
-	file.write(reinterpret_cast<char const*>(&tri_count), sizeof(uint64_t));
-	file.write(reinterpret_cast<char const*>(tris.data()), tri_count * sizeof(glm::uvec3));
-
-	return file.good();
-}
-
-bool DoDeeDum::ProjectedMesh::export_debug_OBJ(std::filesystem::path const& path) const
-{
-	std::ofstream file(path);
-	if (!file.is_open())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-	
-	// Write vertices
-	for (const auto& point : points)
-	{
-		file << "v " << point.x << " " << point.y << " " << point.z << "\n";
-	}
-	
-	// Write edges as lines (OBJ line elements)
-	for (const auto& tri : tris)
-	{
-		// OBJ indices are 1-based
-		file << "f " << (tri.x + 1) << " " << (tri.y + 1) << " " << (tri.z + 1) << "\n";
-	}
-	
-	file.close();
-	
-	if (file.fail())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-
-	return true;
-}
-
-DoDeeDum::ProjectedMesh DoDeeDum::ProjectedMesh::deserialize(std::filesystem::path const& filepath)
-{
-	ProjectedMesh r;
-	
-	std::ifstream file(filepath, std::ios::binary);
-	if (!file.is_open())
-		return r;
-
-	// Read and verify header
-	char header[8];
-	file.read(header, 8);
-	if (std::strncmp(header, "PMESH01", 7) != 0)
-		return r;
-
-	// Read min/max bounds
-	file.read(reinterpret_cast<char*>(&r.min), sizeof(glm::vec2));
-	file.read(reinterpret_cast<char*>(&r.max), sizeof(glm::vec2));
-
-	// Read point count and points
-	uint64_t point_count;
-	file.read(reinterpret_cast<char*>(&point_count), sizeof(uint64_t));
-	r.points.resize(point_count);
-	file.read(reinterpret_cast<char*>(r.points.data()), point_count * sizeof(glm::vec3));
-
-	// Read triangle count and triangles
-	uint64_t tri_count;
-	file.read(reinterpret_cast<char*>(&tri_count), sizeof(uint64_t));
-	r.tris.resize(tri_count);
-	file.read(reinterpret_cast<char*>(r.tris.data()), tri_count * sizeof(glm::uvec3));
-	
-	return r;
 }
 
 bool DoDeeDum::ProjectedMesh::polygons_share_edge(uint32_t tri_a, uint32_t tri_b) const

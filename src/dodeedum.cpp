@@ -3,12 +3,9 @@
 #include "dodeedum_meshedges.h"
 #include "dodeedum_project2d.h"
 #include "dodeedum_quadtree.h"
-#include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <algorithm>
-#include <atomic>
 
 #include "../thirdparty/CDT/CDT/include/CDT.h"
 
@@ -24,16 +21,12 @@
 static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops, bool get_second_moment);
 static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::vector<glm::uvec3> && triangulation, bool get_second_moment);
 
-static bool __unused Export_Obj(std::filesystem::path const& p, std::span<glm::vec2> points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops);
-
 /// Get edge first vertex
 inline auto edge_get_v1(const std::pair<uint32_t, uint32_t>& e) { return std::min(e.first, e.second); }
 inline auto edge_get_v2(const std::pair<uint32_t, uint32_t>& e) { return std::max(e.first, e.second); }
 
-DoDeeDum::Silhouette DoDeeDum::GetSilhouette(Input const& in, const char * path, const char * name)
+DoDeeDum::Silhouette DoDeeDum::GetSilhouette(Input const& in)
 {	
-	static std::atomic<int> counter{0};
-	
 	glm::mat4 functional_projection = in.projection * 
 			glm::mat4(
 				in.scale.x, 0, 0, 0, 
@@ -44,16 +37,10 @@ DoDeeDum::Silhouette DoDeeDum::GetSilhouette(Input const& in, const char * path,
 	// functional_projection * scale * in.projection			
 	glm::mat4 scale = functional_projection * glm::inverse(in.projection);
 
-	DebugOut out{
-		.id_no=(name && path)? counter++ : 0,
-		.directory=path,
-		.name=name
-	};
-
-	ProjectedMesh projected(in.mesh, in.projection, in.pose, out, in.joints);
+	ProjectedMesh projected(in.mesh, in.projection, in.pose, in.joints);
 	(glm::vec2&)(functional_projection[3].x) += projected.translated_by;
 	
-	MeshEdges edges = MeshEdges::Perimiter(projected, out);
+	MeshEdges edges = MeshEdges::Perimiter(projected);
 	
 	for(auto & p : edges.points)
 	{
@@ -62,15 +49,6 @@ DoDeeDum::Silhouette DoDeeDum::GetSilhouette(Input const& in, const char * path,
 	}
 		
 	auto perimiter  = edges.GetPerimiter();	
-	
-	if(path && name)
-	{
-		char buffer[64];
-		if(snprintf(buffer, sizeof(buffer), "%s-perimiter-%d.obj", name, out.id_no) > 0)
-		{
-			::Export_Obj(std::filesystem::path(path) / buffer, edges.points, perimiter.indices, perimiter.loops);
-		}
-	}	
 	
 	auto s = ::GetSilhouette(std::move(edges.points), perimiter.indices, perimiter.loops, in.getSecondMoment);	
 	s.projection = functional_projection;
@@ -183,40 +161,6 @@ static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std:
 }
     
 
-bool DoDeeDum::Export_Obj(std::filesystem::path const& path, std::span<const glm::vec2> points, std::span<const glm::uvec3> tris)
-{
-	std::ofstream file(path);
-	if (!file.is_open())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-	
-	// Write vertices
-	for (const auto& point : points)
-	{
-		file << "v " << point.x << " " << point.y << " " << 0 << "\n";
-	}
-	
-	// Write edges as lines (OBJ line elements)
-	for (const auto& tri : tris)
-	{
-		// OBJ indices are 1-based
-		file << "f " << (tri.x + 1) << " " << (tri.y + 1) << " " << (tri.z + 1) << "\n";
-	}
-	
-	file.close();
-	
-	if (file.fail())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-
-	return true;
-}
-
-
 // measure the longest distance along the silhouette that crosses the given line segment. 
 DoDeeDum::Silhouette::Measurement DoDeeDum::Silhouette::MeasureWidth(glm::vec2 const& axis, glm::vec2 const& point, glm::vec2 const& dir, double min, double max) const
 {
@@ -276,41 +220,4 @@ DoDeeDum::Silhouette::Measurement DoDeeDum::Silhouette::MeasureWidth(glm::vec2 c
     return result;
 }
 
-
-static bool __unused Export_Obj(std::filesystem::path const& path, std::span<glm::vec2> points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops)
-{
-	std::ofstream file(path);
-	if (!file.is_open())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-	
-	// Write vertices
-	for (const auto& point : points)
-	{
-		file << "v " << point.x << " " << point.y << " " << 0 << "\n";
-	}
-	
-	for(auto i = 0u; i < loops.size(); ++i)
-	{
-		file << "g " << i << "\n";
-		
-		auto & l = loops[i];
-		for(auto i = 0u; i < l.second; ++i)
-		{
-			file << "l " << edges[l.first+i]+1 << " " << edges[l.first+((i+1)%l.second)]+1 << "\n";
-		}
-	}
-		
-	file.close();
-	
-	if (file.fail())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-
-	return true;
-}
 

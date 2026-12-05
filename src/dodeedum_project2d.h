@@ -1,6 +1,5 @@
 #ifndef DODEEDUM_PROJECT2D_H
 #define DODEEDUM_PROJECT2D_H
-#include <filesystem>
 #include <functional>
 #include <glm/vec3.hpp>
 #include <glm/mat4x4.hpp>
@@ -14,15 +13,7 @@ namespace DoDeeDum
 
 struct AABB2D;
 
-struct DebugOut
-{
-	int id_no{};
-	const char * directory{};
-	const char * name{};
-	
-	bool empty() const { return directory == 0L || name == 0L; };
-	std::filesystem::path file(const char * tag) const;
-};
+;
 
 template<typename T> 
 inline std::array<T, 3> sort3(std::array<T, 3> const& values)
@@ -54,12 +45,12 @@ bool GetIntersection(glm::vec2 & dst, const glm::dvec2 &a0,  const glm::dvec2 &a
 
 struct ProjectedMesh
 {
-	static ProjectedMesh Factory(Mesh const& mesh, glm::mat4 const& projection, std::function<glm::mat4(Primitive const&, int index)> const& GetSkinningTransform, DebugOut const& out, float cutoff = 0.5, std::span<const uint32_t> joints = {}) 
-		{ return ProjectedMesh(ProjectedMesh(mesh, projection, GetSkinningTransform, out, joints), out, cutoff); };
+	static ProjectedMesh Factory(Mesh const& mesh, glm::mat4 const& projection, std::function<glm::mat4(Primitive const&, int index)> const& GetSkinningTransform, float cutoff = 0.5, std::span<const uint32_t> joints = {}) 
+		{ return ProjectedMesh(ProjectedMesh(mesh, projection, GetSkinningTransform, joints), cutoff); };
 
 	ProjectedMesh() = default;
-	ProjectedMesh(ProjectedMesh const&, DebugOut const& out, float cutoff);
-	ProjectedMesh(Mesh const& mesh, glm::mat4 const& projection, std::function<glm::mat4(Primitive const&, int index)>  const& GetSkinningTransform, DebugOut const& out, std::span<const uint32_t> joints = {});
+	ProjectedMesh(ProjectedMesh const&, float cutoff);
+	ProjectedMesh(Mesh const& mesh, glm::mat4 const& projection, std::function<glm::mat4(Primitive const&, int index)>  const& GetSkinningTransform, std::span<const uint32_t> joints = {});
 //	ProjectedMesh(Mesh const& mesh, glm::vec3 point, glm::vec3 normal, std::span<const uint32_t> joints = {});
 	~ProjectedMesh();
 	
@@ -81,10 +72,7 @@ struct ProjectedMesh
 	glm::vec2 center_projection();
 	
 	// Serialization functions
-	bool serialize(std::string const& filepath) const;
-	bool export_debug_OBJ(std::filesystem::path const&) const;
 	
-	static ProjectedMesh deserialize(std::filesystem::path const&);
 
 	bool   polygons_share_edge(uint32_t a, uint32_t b) const;
 	bool   polygons_intersect(uint32_t a, uint32_t b) const;

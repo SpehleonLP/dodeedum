@@ -1,6 +1,5 @@
 #ifndef DODEEDUM_MESHEDGES_H
 #define DODEEDUM_MESHEDGES_H
-#include <filesystem>
 #include <glm/vec2.hpp>
 #include <unordered_map>
 #include <vector>
@@ -10,12 +9,11 @@ namespace DoDeeDum
 
 struct AABB2D;
 struct ProjectedMesh;
-struct DebugOut;
 
 class MeshEdges
 {
 public:
-	static MeshEdges Perimiter(ProjectedMesh const& mesh, DebugOut & out) { return MeshEdges(mesh, MeshEdges(mesh, out), out); }
+	static MeshEdges Perimiter(ProjectedMesh const& mesh) { return MeshEdges(mesh, MeshEdges(mesh)); }
 	
 	~MeshEdges() = default;
 
@@ -55,16 +53,15 @@ public:
 	bool   point_in_polygon(glm::vec2 const&, uint32_t) const { return false; }
 	size_t get_polygon_count() const { return edges.size(); }	
 	
-	bool export_debug_OBJ(std::filesystem::path const&) const;
 	
 	std::vector<glm::vec2> points;
 	std::vector<Edge>		edges;
 	glm::vec2 max{0}, min{0};
 	
 // get just the edges that are 
-	MeshEdges(ProjectedMesh const& mesh, DebugOut const& out);
+	MeshEdges(ProjectedMesh const& mesh);
 // trim overlaps, get just perimiters
-	MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges, DebugOut const& out);
+	MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges);
 	
 
 	std::vector<std::vector<uint32_t>> to_edge_list() const;

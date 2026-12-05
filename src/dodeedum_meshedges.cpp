@@ -4,7 +4,6 @@
 #include "dodeedum_vertex_remapping.hpp"
 #include <algorithm>
 #include <cfloat>
-#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <glm/ext/scalar_constants.hpp>
@@ -44,7 +43,7 @@ struct MeshEdgeHelper
 
 };
 
-DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, DebugOut const& out) :
+DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh) :
 	min(mesh.min),
 	max(mesh.max)
 {
@@ -111,8 +110,6 @@ DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, DebugOut const& out) :
 			edges.push_back(Edge{copy_vertex(e.first), copy_vertex(e.second), uint8_t(item.second)});		
 	}
 	
-	if(out.empty() == false)
-		export_debug_OBJ(out.file("pruned"));
 }
 
 namespace DoDeeDum
@@ -154,7 +151,7 @@ void check(ProjectedMesh const& mesh, MeshEdges const& edges)
 
 }
 
-DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges, DebugOut const& out) :
+DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges) :
 	min(mesh.min),
 	max(mesh.max)
 {	
@@ -236,8 +233,6 @@ DoDeeDum::MeshEdges::MeshEdges(ProjectedMesh const& mesh, MeshEdges const& edges
 	
 	sort();
 	
-	if(out.empty() == false)
-		export_debug_OBJ(out.file("edges"));
 }
 	
 DoDeeDum::AABB2D DoDeeDum::MeshEdges::get_polygon_bounds(uint32_t a) const
@@ -618,37 +613,4 @@ struct DoDeeDum::MeshEdges::Perimiter DoDeeDum::MeshEdges::GetPerimiter()
     return result;
 }
 
-#include <fstream>
 
-bool DoDeeDum::MeshEdges::export_debug_OBJ(std::filesystem::path const& path) const
-{
-	std::ofstream file(path);
-	if (!file.is_open())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot open '%s' for writing: %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-	
-	// Write vertices
-	for (const auto& point : points)
-	{
-		file << "v " << point.x << " " << point.y << " " << 0 << "\n";
-	}
-	
-	// Write edges as lines (OBJ line elements)
-	for (const auto& edge : edges)
-	{
-		// OBJ indices are 1-based
-		file << "l " << (edge.first + 1) << " " << (edge.second + 1) << "\n";
-	}
-	
-	file.close();
-	
-	if (file.fail())
-	{
-		fprintf(stderr, "dodeedum: debug dump: cannot write '%s': %s\n", path.string().c_str(), std::strerror(errno));
-		return false;
-	}
-
-	return true;
-}
