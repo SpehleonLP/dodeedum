@@ -1,9 +1,11 @@
 #ifndef DODEEDUM_H
 #define DODEEDUM_H
 #include <functional>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/mat4x4.hpp>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace DoDeeDum
@@ -74,6 +76,11 @@ struct Input
 };
 
 Silhouette GetSilhouette(Input const& in);
+
+// The triangulation step on its own: closed loops of indices into points (loops are
+// {offset into edges, length}). Repeated points, zero-length edges and crossing loop edges are
+// repaired here, so the result's points may be fewer or more than the ones given.
+Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t>> loops, bool getSecondMoment);
 
 // utility functions exposed cause they may be useful.
 bool point_in_triangle(glm::dvec2 const& p, glm::dvec2 const& v0, glm::dvec2 const& v1, glm::dvec2 const& v2);

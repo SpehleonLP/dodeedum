@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <map>
 
 #include "../thirdparty/CDT/CDT/include/CDT.h"
 
@@ -18,7 +21,6 @@
 #endif
 
 
-static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::span<uint32_t> edges, std::span<std::pair<uint32_t, uint32_t> > loops, bool get_second_moment);
 static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::vector<glm::uvec3> && triangulation, bool get_second_moment);
 
 /// Get edge first vertex
@@ -50,52 +52,108 @@ DoDeeDum::Silhouette DoDeeDum::GetSilhouette(Input const& in)
 		
 	auto perimiter  = edges.GetPerimiter();	
 	
-	auto s = ::GetSilhouette(std::move(edges.points), perimiter.indices, perimiter.loops, in.getSecondMoment);	
+	auto s = GetSilhouette(std::move(edges.points), perimiter.indices, perimiter.loops, in.getSecondMoment);	
 	s.projection = functional_projection;
 	
 	return s;
 }
 
-static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::span<uint32_t> edges,  std::span<std::pair<uint32_t, uint32_t>> loops, bool get_second_moment)
+DoDeeDum::Silhouette DoDeeDum::GetSilhouette(std::vector<glm::vec2> && points, std::span<uint32_t> edges,  std::span<std::pair<uint32_t, uint32_t>> loops, bool get_second_moment)
 {
-	std::vector<glm::uvec3> triangulation;
+	// CDT is built without exceptions, so what it would throw it terminates on: a repeated
+	// point, a zero-length edge, a loop edge that crosses another. Authored silhouettes have
+	// all three, so the points are made unique and the loops clean before CDT sees them, and
+	// crossings are split into new vertices instead of refused.
+	constexpr uint32_t kDropped = ~0u;
+	std::vector<glm::vec2> unique;
+	std::vector<uint32_t> remap(points.size(), kDropped);
 	{
-		CDT::Triangulation<float> cdt;
-		
-		static_assert(sizeof(glm::vec2) == sizeof(CDT::V2d<float>));
-		cdt.insertVertices((std::vector<CDT::V2d<float>>&)points);
-		
-		for(auto loop : loops)
+		std::map<std::pair<float, float>, uint32_t> seen;
+		for(size_t i = 0; i < points.size(); ++i)
 		{
-			auto offset = edges.data()+loop.first;
+			if(!std::isfinite(points[i].x) || !std::isfinite(points[i].y))
+			{
+				continue;
+			}
+			auto const inserted = seen.try_emplace({points[i].x, points[i].y}, uint32_t(unique.size()));
+			if(inserted.second)
+			{
+				unique.push_back(points[i]);
+			}
+			remap[i] = inserted.first->second;
+		}
+	}
+
+	std::vector<std::vector<uint32_t>> rings;
+	for(auto const& loop : loops)
+	{
+		std::vector<uint32_t> ring;
+		bool usable = true;
+		for(uint32_t k = 0; k < loop.second; ++k)
+		{
+			uint32_t const v = remap[edges[loop.first + k]];
+			if(v == kDropped)
+			{
+				usable = false;
+				break;
+			}
+			if(ring.empty() || ring.back() != v)
+			{
+				ring.push_back(v);
+			}
+		}
+		if(usable && ring.size() > 1 && ring.front() == ring.back())
+		{
+			ring.pop_back();
+		}
+		if(usable && ring.size() >= 3)
+		{
+			rings.push_back(std::move(ring));
+		}
+	}
+
+	std::vector<glm::uvec3> triangulation;
+	if(!rings.empty())
+	{
+		CDT::Triangulation<float> cdt(CDT::VertexInsertionOrder::Auto, CDT::IntersectingConstraintEdges::TryResolve, 0.f);
+
+		static_assert(sizeof(glm::vec2) == sizeof(CDT::V2d<float>));
+		cdt.insertVertices((std::vector<CDT::V2d<float>>&)unique);
+
+		for(auto const& ring : rings)
+		{
 			cdt.insertEdges(
-				offset, 
-				offset + loop.second,
-				[](uint32_t& it)  { return it; },
-				[offset=offset,length=loop.second](uint32_t& it) { return offset[((&it - offset)+1)%length]; }
+				ring.begin(),
+				ring.end(),
+				[](uint32_t const& it)  { return it; },
+				[&ring](uint32_t const& it) { return ring[((&it - ring.data())+1)%ring.size()]; }
 			);
 		}
 		cdt.eraseOuterTrianglesAndHoles();
-	//	cdt.eraseSuperTriangle();
-		
-		
+
+		// Crossings were split, so CDT holds more vertices than went in.
+		unique.resize(cdt.vertices.size());
+		for(size_t i = 0; i < cdt.vertices.size(); ++i)
+		{
+			unique[i] = glm::vec2(cdt.vertices[i].x, cdt.vertices[i].y);
+		}
+
 		triangulation.reserve(cdt.triangles.size());
-		
 		for(auto i = 0u; i < cdt.triangles.size(); ++i)
 		{
-			triangulation.push_back({ 
-				cdt.triangles[i].vertices[0], 
-				cdt.triangles[i].vertices[1], 
+			triangulation.push_back({
+				cdt.triangles[i].vertices[0],
+				cdt.triangles[i].vertices[1],
 				cdt.triangles[i].vertices[2]
 			});
-			
-			assert(cdt.triangles[i].vertices[0] < points.size());
-			assert(cdt.triangles[i].vertices[1] < points.size());
-			assert(cdt.triangles[i].vertices[2] < points.size());
+
+			assert(cdt.triangles[i].vertices[0] < unique.size());
+			assert(cdt.triangles[i].vertices[1] < unique.size());
+			assert(cdt.triangles[i].vertices[2] < unique.size());
 		}
 	}
-	
-	return GetSilhouette(std::move(points), std::move(triangulation), get_second_moment);
+
+	return ::GetSilhouette(std::move(unique), std::move(triangulation), get_second_moment);
 }
 
 static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std::vector<glm::uvec3> && triangulation, bool get_second_moment)
@@ -125,7 +183,7 @@ static DoDeeDum::Silhouette GetSilhouette(std::vector<glm::vec2> && points, std:
     }
     
     s.area = std::abs(s.area);
-    s.center = weighted_center / static_cast<float>(s.area);
+    s.center = s.area > 0.0 ? weighted_center / static_cast<float>(s.area) : glm::vec2(0.0f);
         
     // Calculate second moment if requested
     if (get_second_moment)
